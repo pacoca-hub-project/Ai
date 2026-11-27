@@ -1,0 +1,777 @@
+=== arquivo: settings.gradle.kts ===
+pluginManagement { repositories { google(); mavenCentral(); gradlePluginPortal() } }
+dependencyResolutionManagement { repositories { google(); mavenCentral() } }
+rootProject.name = "Quad"
+include(":app")
+=== arquivo: build.gradle.kts ===
+plugins {
+    id("com.android.application") version "8.5.2" apply false
+    id("org.jetbrains.kotlin.android") version "2.0.20" apply false
+    id("org.jetbrains.kotlin.plugin.compose") version "2.0.20" apply false
+}
+=== arquivo: gradle.properties ===
+android.useAndroidX=true
+org.gradle.jvmargs=-Xmx3g
+=== arquivo: app/build.gradle.kts ===
+plugins {
+    id("com.android.application")
+    id("org.jetbrains.kotlin.android")
+    id("org.jetbrains.kotlin.plugin.compose")
+}
+android {
+    namespace = "com.quad.ia"
+    compileSdk = 34
+    defaultConfig {
+        applicationId = "com.quad.ia"
+        minSdk = 29
+        targetSdk = 34
+        versionCode = 1
+        versionName = "1.0"
+    }
+    compileOptions {
+        sourceCompatibility = JavaVersion.VERSION_17
+        targetCompatibility = JavaVersion.VERSION_17
+    }
+    kotlinOptions { jvmTarget = "17" }
+    buildFeatures { compose = true }
+}
+dependencies {
+    implementation(platform("androidx.compose:compose-bom:2024.09.00"))
+    implementation("androidx.activity:activity-compose:1.9.2")
+    implementation("androidx.compose.material3:material3")
+    implementation("androidx.compose.material:material-icons-extended")
+    implementation("androidx.compose.ui:ui")
+    implementation("androidx.lifecycle:lifecycle-viewmodel-compose:2.8.6")
+    implementation("androidx.core:core-ktx:1.13.1")
+}
+=== arquivo: app/src/main/AndroidManifest.xml ===
+<?xml version="1.0" encoding="utf-8"?>
+<manifest xmlns:android="http://schemas.android.com/apk/res/android">
+    <uses-permission android:name="android.permission.INTERNET" />
+    <uses-permission android:name="android.permission.RECORD_AUDIO" />
+    <queries>
+        <intent><action android:name="android.speech.RecognitionService" /></intent>
+    </queries>
+    <application
+        android:label="Quad"
+        android:usesCleartextTraffic="true"
+        android:theme="@android:style/Theme.DeviceDefault.Light.NoActionBar">
+        <activity
+            android:name=".MainActivity"
+            android:exported="true"
+            android:windowSoftInputMode="adjustResize">
+            <intent-filter>
+                <action android:name="android.intent.action.MAIN" />
+                <category android:name="android.intent.category.LAUNCHER" />
+            </intent-filter>
+        </activity>
+    </application>
+</manifest>
+=== arquivo: app/src/main/java/com/quad/ia/Data.kt ===
+package com.quad.ia
+
+import org.json.JSONArray
+import org.json.JSONObject
+import java.io.File
+import java.net.HttpURLConnection
+import java.net.URL
+
+data class Think(val model: String, val text: String)
+
+data class Msg(
+    val role: String,
+    val text: String,
+    val think: List<Think> = emptyList(),
+    val secs: Int = 0,
+    val attach: List<String> = emptyList(),
+    val busy: Boolean = false
+)
+
+data class Chat(val id: String, val title: String, val msgs: List<Msg>)
+
+data class Att(val name: String, val text: String?)
+
+object Store {
+    fun save(dir: File, chats: List<Chat>) {
+        val arr = JSONArray()
+        chats.forEach { c ->
+            val ma = JSONArray()
+            c.msgs.forEach { m ->
+                val ta = JSONArray()
+                m.think.forEach { ta.put(JSONObject().put("m", it.model).put("t", it.text)) }
+                ma.put(
+                    JSONObject().put("role", m.role).put("text", m.text).put("secs", m.secs)
+                        .put("attach", JSONArray(m.attach)).put("think", ta)
+                )
+            }
+            arr.put(JSONObject().put("id", c.id).put("title", c.title).put("msgs", ma))
+        }
+        File(dir, "chats.json").writeText(arr.toString())
+    }
+
+    fun load(dir: File): List<Chat> = try {
+        val arr = JSONArray(File(dir, "chats.json").readText())
+        (0 until arr.length()).map { i ->
+            val o = arr.getJSONObject(i)
+            val ma = o.getJSONArray("msgs")
+            Chat(o.getString("id"), o.getString("title"), (0 until ma.length()).map { j ->
+                val m = ma.getJSONObject(j)
+                val ta = m.getJSONArray("think")
+                val aa = m.getJSONArray("attach")
+                Msg(
+                    m.getString("role"), m.getString("text"),
+                    (0 until ta.length()).map { Think(ta.getJSONObject(it).getString("m"), ta.getJSONObject(it).getString("t")) },
+                    m.getInt("secs"),
+                    (0 until aa.length()).map { aa.getString(it) }
+                )
+            })
+        }
+    } catch (e: Exception) {
+        emptyList()
+    }
+}
+
+object Api {
+    var base = "http://127.0.0.1:8080"
+
+    private fun call(path: String, body: JSONObject?): JSONObject {
+        val c = URL(base + path).openConnection() as HttpURLConnection
+        c.connectTimeout = 5000
+        c.readTimeout = 900000
+        if (body != null) {
+            c.requestMethod = "POST"
+            c.doOutput = true
+            c.setRequestProperty("Content-Type", "application/json")
+            c.outputStream.use { it.write(body.toString().toByteArray()) }
+        }
+        val s = if (c.responseCode < 400) c.inputStream else c.errorStream
+        return JSONObject(s.bufferedReader().readText())
+    }
+
+    fun models(): List<String> {
+        val a = call("/models", null).getJSONArray("modelos")
+        return (0 until a.length()).map { a.getString(it) }
+    }
+
+    fun chat(model: String, msgs: List<Pair<String, String>>, max: Int): String {
+        val arr = JSONArray()
+        msgs.forEach { arr.put(JSONObject().put("role", it.first).put("content", it.second)) }
+        val r = call("/chat", JSONObject().put("model", model).put("messages", arr).put("max_tokens", max))
+        if (r.has("erro")) throw Exception(r.getString("erro"))
+        return r.getString("resposta").trim()
+    }
+}
+=== arquivo: app/src/main/java/com/quad/ia/VM.kt ===
+package com.quad.ia
+
+import android.app.Application
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.setValue
+import androidx.lifecycle.AndroidViewModel
+import androidx.lifecycle.viewModelScope
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.launch
+import java.util.UUID
+
+const val SYS = "Responda em português. Use markdown: # títulos, **negrito**, listas com -. " +
+    "Código sempre em blocos ```linguagem. Para entregar um arquivo para download use um bloco ```arquivo:nome.ext com o conteúdo."
+
+class VM(app: Application) : AndroidViewModel(app) {
+    var chats by mutableStateOf(Store.load(app.filesDir))
+    var cur by mutableStateOf<String?>(null)
+    var busy by mutableStateOf(false)
+
+    val current: Chat? get() = chats.firstOrNull { it.id == cur }
+
+    private fun upd(id: String, f: (Chat) -> Chat) {
+        chats = chats.map { if (it.id == id) f(it) else it }
+    }
+
+    private fun persist() = Store.save(getApplication<Application>().filesDir, chats)
+
+    fun newChat() { cur = null }
+    fun open(id: String) { cur = id }
+    fun delete(id: String) {
+        chats = chats.filter { it.id != id }
+        if (cur == id) cur = null
+        persist()
+    }
+
+    fun send(text: String, atts: List<Att>) {
+        if (busy || (text.isBlank() && atts.isEmpty())) return
+        val id = cur ?: UUID.randomUUID().toString().also { nid ->
+            chats = listOf(Chat(nid, text.trim().take(40).ifBlank { "Nova conversa" }, emptyList())) + chats
+            cur = nid
+        }
+        val prompt = buildString {
+            append(text)
+            atts.forEach { a ->
+                if (a.text != null) append("\n\n[arquivo ${a.name}]\n${a.text.take(2000)}")
+                else append("\n\n[imagem anexada: ${a.name}]")
+            }
+        }
+        val history = chats.first { it.id == id }.msgs
+        upd(id) { it.copy(msgs = it.msgs + Msg("user", text, attach = atts.map { a -> a.name }) + Msg("assistant", "", busy = true)) }
+        busy = true
+        fun setBot(f: (Msg) -> Msg) = upd(id) { c -> c.copy(msgs = c.msgs.dropLast(1) + f(c.msgs.last())) }
+        viewModelScope.launch(Dispatchers.IO) {
+            val t0 = System.currentTimeMillis()
+            val drafts = mutableListOf<Think>()
+            try {
+                val ms = Api.models().take(4)
+                if (ms.isEmpty()) throw Exception("nenhum modelo no servidor")
+                val ctx = history.takeLast(4).map { it.role to it.text.take(500) }
+                val base = listOf("system" to SYS) + ctx + ("user" to prompt)
+                val final: String
+                if (ms.size > 1) {
+                    for (m in ms) {
+                        setBot { it.copy(think = drafts + Think(m, "…")) }
+                        val r = try { Api.chat(m, base, 300) } catch (e: Exception) { "(falhou: ${e.message})" }
+                        drafts += Think(m, r)
+                        setBot { it.copy(think = drafts.toList()) }
+                    }
+                    val ok = drafts.filter { !it.text.startsWith("(falhou") }
+                    val synth = listOf(
+                        "system" to SYS,
+                        "user" to "Pergunta: ${prompt.take(700)}\n\nRascunhos de outras IAs:\n" +
+                            ok.joinToString("\n") { "- ${it.model}: ${it.text.take(450)}" } +
+                            "\n\nEscreva a melhor resposta final combinando os rascunhos."
+                    )
+                    final = Api.chat(ms[0], synth, 450)
+                } else {
+                    final = Api.chat(ms[0], base, 450)
+                }
+                val secs = ((System.currentTimeMillis() - t0) / 1000).toInt()
+                setBot { it.copy(text = final, think = drafts.toList(), secs = secs, busy = false) }
+            } catch (e: Exception) {
+                setBot { it.copy(text = "Erro: ${e.message}\n\nVerifique se o servidor está rodando (python ~/servidor.py).", think = drafts.toList(), busy = false) }
+            } finally {
+                busy = false
+                persist()
+            }
+        }
+    }
+}
+=== arquivo: app/src/main/java/com/quad/ia/Markdown.kt ===
+package com.quad.ia
+
+import android.content.ContentValues
+import android.content.Context
+import android.os.Environment
+import android.provider.MediaStore
+import android.widget.Toast
+import androidx.compose.foundation.background
+import androidx.compose.foundation.border
+import androidx.compose.foundation.horizontalScroll
+import androidx.compose.foundation.layout.*
+import androidx.compose.foundation.rememberScrollState
+import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.filled.Check
+import androidx.compose.material.icons.filled.Code
+import androidx.compose.material.icons.filled.ContentCopy
+import androidx.compose.material.icons.filled.Download
+import androidx.compose.material3.*
+import androidx.compose.runtime.*
+import androidx.compose.ui.Alignment
+import androidx.compose.ui.Modifier
+import androidx.compose.ui.draw.clip
+import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.platform.LocalClipboardManager
+import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.text.AnnotatedString
+import androidx.compose.ui.text.SpanStyle
+import androidx.compose.ui.text.buildAnnotatedString
+import androidx.compose.ui.text.font.FontFamily
+import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.text.withStyle
+import androidx.compose.ui.unit.dp
+import androidx.compose.ui.unit.sp
+
+sealed class Blk {
+    data class Txt(val s: String) : Blk()
+    data class Code(val lang: String, val code: String) : Blk()
+    data class Arq(val name: String, val content: String) : Blk()
+}
+
+fun parseBlocks(src: String): List<Blk> {
+    val out = mutableListOf<Blk>()
+    val lines = src.split("\n")
+    val buf = StringBuilder()
+    fun flush() {
+        if (buf.isNotBlank()) out += Blk.Txt(buf.toString().trimEnd())
+        buf.clear()
+    }
+    var i = 0
+    while (i < lines.size) {
+        val l = lines[i]
+        if (l.trimStart().startsWith("```")) {
+            flush()
+            val info = l.trim().removePrefix("```").trim()
+            val code = StringBuilder()
+            i++
+            while (i < lines.size && !lines[i].trimStart().startsWith("```")) {
+                code.appendLine(lines[i]); i++
+            }
+            val c = code.toString().trimEnd('\n')
+            val low = info.lowercase()
+            if (low.startsWith("arquivo:") || low.startsWith("file:"))
+                out += Blk.Arq(info.substringAfter(":").trim().ifBlank { "arquivo.txt" }, c)
+            else out += Blk.Code(info, c)
+        } else buf.appendLine(l)
+        i++
+    }
+    flush()
+    return out
+}
+
+fun inline(s: String, codeBg: Color): AnnotatedString = buildAnnotatedString {
+    var i = 0
+    while (i < s.length) {
+        if (s.startsWith("**", i) && s.indexOf("**", i + 2) > 0) {
+            val e = s.indexOf("**", i + 2)
+            withStyle(SpanStyle(fontWeight = FontWeight.Bold)) { append(s.substring(i + 2, e)) }
+            i = e + 2
+        } else if (s[i] == '`' && s.indexOf('`', i + 1) > 0) {
+            val e = s.indexOf('`', i + 1)
+            withStyle(SpanStyle(fontFamily = FontFamily.Monospace, background = codeBg)) { append(s.substring(i + 1, e)) }
+            i = e + 1
+        } else {
+            append(s[i]); i++
+        }
+    }
+}
+
+private val KW = setOf(
+    "fun", "val", "var", "class", "object", "if", "else", "for", "while", "return", "import", "package", "def", "from",
+    "in", "is", "not", "and", "or", "None", "True", "False", "null", "true", "false", "function", "const", "let", "new",
+    "this", "self", "try", "catch", "except", "finally", "when", "interface", "public", "private", "static", "void",
+    "int", "String", "async", "await", "print", "lambda", "with", "as", "do", "switch", "case", "break", "continue",
+    "throw", "raise", "extends", "implements", "override"
+)
+private val RX = Regex("(//.*|#.*)|(\"(?:\\\\.|[^\"\\\\])*\"|'(?:\\\\.|[^'\\\\])*')|(\\b\\d+(?:\\.\\d+)?\\b)|(\\b[A-Za-z_]\\w*\\b)")
+
+fun highlight(code: String): AnnotatedString = buildAnnotatedString {
+    var last = 0
+    for (m in RX.findAll(code)) {
+        append(code.substring(last, m.range.first))
+        val t = m.value
+        val c = when {
+            m.groups[1] != null -> Color(0xFF6A9955)
+            m.groups[2] != null -> Color(0xFFCE9178)
+            m.groups[3] != null -> Color(0xFFB5CEA8)
+            t in KW -> Color(0xFFC586C0)
+            else -> null
+        }
+        if (c != null) withStyle(SpanStyle(color = c)) { append(t) } else append(t)
+        last = m.range.last + 1
+    }
+    append(code.substring(last))
+}
+
+@Composable
+fun MdView(text: String) {
+    Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
+        parseBlocks(text).forEach { b ->
+            when (b) {
+                is Blk.Txt -> TextBlock(b.s)
+                is Blk.Code -> CodeBlock(b.lang, b.code)
+                is Blk.Arq -> FileCard(b.name, b.content)
+            }
+        }
+    }
+}
+
+@Composable
+fun TextBlock(s: String) {
+    val bg = MaterialTheme.colorScheme.surfaceVariant
+    Column(verticalArrangement = Arrangement.spacedBy(4.dp)) {
+        s.split("\n").forEach { l ->
+            val t = l.trim()
+            when {
+                t.isEmpty() -> Spacer(Modifier.height(2.dp))
+                t.startsWith("### ") -> Text(inline(t.drop(4), bg), fontSize = 17.sp, fontWeight = FontWeight.Bold)
+                t.startsWith("## ") -> Text(inline(t.drop(3), bg), fontSize = 20.sp, fontWeight = FontWeight.Bold)
+                t.startsWith("# ") -> Text(inline(t.drop(2), bg), fontSize = 24.sp, fontWeight = FontWeight.Bold)
+                t.startsWith("- ") || t.startsWith("* ") -> Row {
+                    Text("•  ")
+                    Text(inline(t.drop(2), bg), Modifier.weight(1f))
+                }
+                else -> Text(inline(t, bg))
+            }
+        }
+    }
+}
+
+@Composable
+fun CodeBlock(lang: String, code: String) {
+    val clip = LocalClipboardManager.current
+    var copied by remember { mutableStateOf(false) }
+    Column(Modifier.fillMaxWidth().clip(RoundedCornerShape(10.dp)).background(Color(0xFF1E1E1E))) {
+        Row(
+            Modifier.fillMaxWidth().background(Color(0xFF2D2D2D)).padding(start = 12.dp, end = 4.dp),
+            verticalAlignment = Alignment.CenterVertically
+        ) {
+            Text(lang.ifBlank { "código" }, color = Color(0xFF9CDCFE), fontSize = 12.sp, modifier = Modifier.weight(1f))
+            TextButton(onClick = { clip.setText(AnnotatedString(code)); copied = true }) {
+                Icon(Icons.Default.ContentCopy, null, Modifier.size(14.dp), tint = Color.White)
+                Spacer(Modifier.width(4.dp))
+                Text(if (copied) "Copiado" else "Copiar", color = Color.White, fontSize = 12.sp)
+            }
+        }
+        Text(
+            highlight(code), color = Color(0xFFD4D4D4), fontFamily = FontFamily.Monospace, fontSize = 13.sp,
+            modifier = Modifier.horizontalScroll(rememberScrollState()).padding(12.dp)
+        )
+    }
+}
+
+@Composable
+fun FileCard(name: String, content: String) {
+    val ctx = LocalContext.current
+    var done by remember { mutableStateOf(false) }
+    val ext = name.substringAfterLast('.', "txt").uppercase()
+    val shape = RoundedCornerShape(14.dp)
+    Row(
+        Modifier.fillMaxWidth().clip(shape).border(1.dp, MaterialTheme.colorScheme.outlineVariant, shape).padding(12.dp),
+        verticalAlignment = Alignment.CenterVertically
+    ) {
+        Box(Modifier.size(48.dp).clip(RoundedCornerShape(10.dp)).background(Color(0xFFF8EBD6)), contentAlignment = Alignment.Center) {
+            Icon(Icons.Default.Code, null, tint = Color(0xFF8A4B00))
+        }
+        Spacer(Modifier.width(12.dp))
+        Column(Modifier.weight(1f)) {
+            Text(name, fontWeight = FontWeight.Medium)
+            Text("Código · $ext", fontSize = 12.sp, color = Color.Gray)
+        }
+        IconButton(onClick = { saveDownload(ctx, name, content); done = true }) {
+            Icon(if (done) Icons.Default.Check else Icons.Default.Download, null)
+        }
+    }
+}
+
+fun saveDownload(ctx: Context, name: String, content: String) {
+    try {
+        val v = ContentValues().apply {
+            put(MediaStore.Downloads.DISPLAY_NAME, name)
+            put(MediaStore.Downloads.RELATIVE_PATH, Environment.DIRECTORY_DOWNLOADS)
+        }
+        val uri = ctx.contentResolver.insert(MediaStore.Downloads.EXTERNAL_CONTENT_URI, v)!!
+        ctx.contentResolver.openOutputStream(uri)!!.use { it.write(content.toByteArray()) }
+        Toast.makeText(ctx, "Salvo em Downloads", Toast.LENGTH_SHORT).show()
+    } catch (e: Exception) {
+        Toast.makeText(ctx, "Erro: ${e.message}", Toast.LENGTH_SHORT).show()
+    }
+}
+=== arquivo: app/src/main/java/com/quad/ia/MainActivity.kt ===
+package com.quad.ia
+
+import android.Manifest
+import android.content.Context
+import android.content.Intent
+import android.content.pm.PackageManager
+import android.net.Uri
+import android.os.Bundle
+import android.provider.OpenableColumns
+import android.speech.RecognitionListener
+import android.speech.RecognizerIntent
+import android.speech.SpeechRecognizer
+import android.widget.Toast
+import androidx.activity.ComponentActivity
+import androidx.activity.compose.rememberLauncherForActivityResult
+import androidx.activity.compose.setContent
+import androidx.activity.result.contract.ActivityResultContracts
+import androidx.compose.animation.animateContentSize
+import androidx.compose.foundation.background
+import androidx.compose.foundation.clickable
+import androidx.compose.foundation.horizontalScroll
+import androidx.compose.foundation.isSystemInDarkTheme
+import androidx.compose.foundation.layout.*
+import androidx.compose.foundation.lazy.LazyColumn
+import androidx.compose.foundation.lazy.items
+import androidx.compose.foundation.lazy.rememberLazyListState
+import androidx.compose.foundation.rememberScrollState
+import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.automirrored.filled.Send
+import androidx.compose.material.icons.filled.*
+import androidx.compose.material3.*
+import androidx.compose.runtime.*
+import androidx.compose.ui.Alignment
+import androidx.compose.ui.Modifier
+import androidx.compose.ui.draw.clip
+import androidx.compose.ui.focus.onFocusChanged
+import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.vector.ImageVector
+import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.platform.LocalFocusManager
+import androidx.compose.ui.text.SpanStyle
+import androidx.compose.ui.text.buildAnnotatedString
+import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.text.withStyle
+import androidx.compose.ui.unit.dp
+import androidx.compose.ui.unit.sp
+import androidx.core.content.ContextCompat
+import androidx.lifecycle.viewmodel.compose.viewModel
+import kotlinx.coroutines.launch
+
+class MainActivity : ComponentActivity() {
+    override fun onCreate(savedInstanceState: Bundle?) {
+        super.onCreate(savedInstanceState)
+        setContent {
+            MaterialTheme(colorScheme = if (isSystemInDarkTheme()) darkColorScheme() else lightColorScheme()) {
+                Surface(Modifier.fillMaxSize(), color = MaterialTheme.colorScheme.background) { App() }
+            }
+        }
+    }
+}
+
+@OptIn(ExperimentalMaterial3Api::class)
+@Composable
+fun App(vm: VM = viewModel()) {
+    val drawer = rememberDrawerState(DrawerValue.Closed)
+    val scope = rememberCoroutineScope()
+    ModalNavigationDrawer(drawerState = drawer, drawerContent = {
+        ModalDrawerSheet {
+            Text("Conversas", Modifier.padding(16.dp), fontSize = 20.sp, fontWeight = FontWeight.Bold)
+            NavigationDrawerItem(
+                label = { Text("Nova conversa") }, icon = { Icon(Icons.Default.Add, null) }, selected = false,
+                onClick = { vm.newChat(); scope.launch { drawer.close() } },
+                modifier = Modifier.padding(horizontal = 12.dp)
+            )
+            LazyColumn {
+                items(vm.chats, key = { it.id }) { c ->
+                    NavigationDrawerItem(
+                        label = { Text(c.title, maxLines = 1) }, selected = c.id == vm.cur,
+                        onClick = { vm.open(c.id); scope.launch { drawer.close() } },
+                        badge = { IconButton(onClick = { vm.delete(c.id) }) { Icon(Icons.Default.Delete, null) } },
+                        modifier = Modifier.padding(horizontal = 12.dp)
+                    )
+                }
+            }
+        }
+    }) {
+        Scaffold(topBar = {
+            TopAppBar(
+                title = { Text("Quad") },
+                navigationIcon = { IconButton(onClick = { scope.launch { drawer.open() } }) { Icon(Icons.Default.Menu, null) } },
+                actions = { IconButton(onClick = { vm.newChat() }) { Icon(Icons.Default.Add, null) } }
+            )
+        }) { pad ->
+            Column(Modifier.padding(pad).fillMaxSize()) {
+                Messages(vm, Modifier.weight(1f))
+                InputBar(vm)
+            }
+        }
+    }
+}
+
+@Composable
+fun Messages(vm: VM, mod: Modifier) {
+    val msgs = vm.current?.msgs ?: emptyList()
+    val st = rememberLazyListState()
+    LaunchedEffect(msgs.size, msgs.lastOrNull()?.think?.size, msgs.lastOrNull()?.text) {
+        if (msgs.isNotEmpty()) st.animateScrollToItem(msgs.size - 1)
+    }
+    if (msgs.isEmpty()) {
+        Box(mod.fillMaxWidth(), contentAlignment = Alignment.Center) {
+            Text("Pergunte algo. As IAs respondem juntas.", color = Color.Gray)
+        }
+    } else {
+        LazyColumn(
+            state = st, modifier = mod.fillMaxWidth(), contentPadding = PaddingValues(12.dp),
+            verticalArrangement = Arrangement.spacedBy(14.dp)
+        ) {
+            items(msgs.size) { i ->
+                val m = msgs[i]
+                if (m.role == "user") UserBubble(m) else BotMsg(m)
+            }
+        }
+    }
+}
+
+@Composable
+fun UserBubble(m: Msg) {
+    Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.End) {
+        Column(
+            Modifier.widthIn(max = 300.dp).clip(RoundedCornerShape(18.dp))
+                .background(MaterialTheme.colorScheme.primaryContainer).padding(12.dp, 8.dp)
+        ) {
+            m.attach.forEach { Text("📎 $it", fontSize = 12.sp) }
+            if (m.text.isNotBlank()) Text(m.text)
+        }
+    }
+}
+
+@Composable
+fun BotMsg(m: Msg) {
+    var open by remember { mutableStateOf(false) }
+    val show = open || m.busy
+    Column(Modifier.fillMaxWidth()) {
+        if (m.think.isNotEmpty() || m.busy) {
+            Row(Modifier.clickable { open = !open }.padding(vertical = 4.dp), verticalAlignment = Alignment.CenterVertically) {
+                Text(if (m.busy) "Pensando…" else "Pensou por ${m.secs} segundos", color = Color.Gray, fontSize = 15.sp)
+                Icon(if (show) Icons.Default.KeyboardArrowUp else Icons.Default.KeyboardArrowDown, null, tint = Color.Gray)
+            }
+            if (show && m.think.isNotEmpty()) {
+                Row(Modifier.height(IntrinsicSize.Min)) {
+                    Box(Modifier.width(2.dp).fillMaxHeight().background(Color(0x33888888)))
+                    Column(Modifier.padding(start = 12.dp, bottom = 8.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                        m.think.forEach {
+                            Text(
+                                buildAnnotatedString {
+                                    withStyle(SpanStyle(fontWeight = FontWeight.Bold)) { append(it.model + ": ") }
+                                    append(it.text)
+                                },
+                                color = Color.Gray, fontSize = 14.sp
+                            )
+                        }
+                    }
+                }
+            }
+        }
+        if (m.busy) LinearProgressIndicator(Modifier.fillMaxWidth().padding(top = 8.dp))
+        else MdView(m.text)
+    }
+}
+
+@Composable
+fun SqBtn(icon: ImageVector, label: String, onClick: () -> Unit) {
+    Column(
+        Modifier.size(84.dp).clip(RoundedCornerShape(16.dp)).background(MaterialTheme.colorScheme.surface).clickable(onClick = onClick),
+        horizontalAlignment = Alignment.CenterHorizontally, verticalArrangement = Arrangement.Center
+    ) {
+        Icon(icon, null)
+        Text(label, fontSize = 12.sp)
+    }
+}
+
+fun nameOf(ctx: Context, u: Uri): String {
+    var n: String? = null
+    try {
+        ctx.contentResolver.query(u, null, null, null, null)?.use { c ->
+            if (c.moveToFirst()) n = c.getString(c.getColumnIndexOrThrow(OpenableColumns.DISPLAY_NAME))
+        }
+    } catch (e: Exception) {
+    }
+    return n ?: "arquivo"
+}
+
+fun readText(ctx: Context, u: Uri): String? = try {
+    ctx.contentResolver.openInputStream(u)!!.use { s ->
+        val buf = ByteArray(60000)
+        val n = s.read(buf).coerceAtLeast(0)
+        if (buf.take(n).any { it.toInt() == 0 }) null else String(buf, 0, n)
+    }
+} catch (e: Exception) {
+    null
+}
+
+@Composable
+fun InputBar(vm: VM) {
+    val ctx = LocalContext.current
+    val fm = LocalFocusManager.current
+    var text by remember { mutableStateOf("") }
+    var menu by remember { mutableStateOf(false) }
+    var focused by remember { mutableStateOf(false) }
+    var listening by remember { mutableStateOf(false) }
+    val atts = remember { mutableStateListOf<Att>() }
+
+    val cam = rememberLauncherForActivityResult(ActivityResultContracts.TakePicturePreview()) { bmp ->
+        if (bmp != null) atts += Att("foto_${System.currentTimeMillis() / 1000}.jpg", null)
+    }
+    val pick = rememberLauncherForActivityResult(ActivityResultContracts.GetMultipleContents()) { us ->
+        us.forEach { atts += Att(nameOf(ctx, it), null) }
+    }
+    val files = rememberLauncherForActivityResult(ActivityResultContracts.GetMultipleContents()) { us ->
+        us.forEach { atts += Att(nameOf(ctx, it), readText(ctx, it)) }
+    }
+
+    val recog = remember { if (SpeechRecognizer.isRecognitionAvailable(ctx)) SpeechRecognizer.createSpeechRecognizer(ctx) else null }
+    DisposableEffect(Unit) { onDispose { recog?.destroy() } }
+
+    fun startListen() {
+        val r = recog ?: run { Toast.makeText(ctx, "Reconhecimento de voz indisponível", Toast.LENGTH_SHORT).show(); return }
+        val i = Intent(RecognizerIntent.ACTION_RECOGNIZE_SPEECH).apply {
+            putExtra(RecognizerIntent.EXTRA_LANGUAGE_MODEL, RecognizerIntent.LANGUAGE_MODEL_FREE_FORM)
+            putExtra(RecognizerIntent.EXTRA_LANGUAGE, "pt-BR")
+            putExtra(RecognizerIntent.EXTRA_PARTIAL_RESULTS, true)
+        }
+        val base = text
+        r.setRecognitionListener(object : RecognitionListener {
+            override fun onResults(b: Bundle?) {
+                b?.getStringArrayList(SpeechRecognizer.RESULTS_RECOGNITION)?.firstOrNull()?.let { text = (base + " " + it).trim() }
+                listening = false
+            }
+            override fun onPartialResults(b: Bundle?) {
+                b?.getStringArrayList(SpeechRecognizer.RESULTS_RECOGNITION)?.firstOrNull()?.let { text = (base + " " + it).trim() }
+            }
+            override fun onError(e: Int) { listening = false }
+            override fun onReadyForSpeech(p: Bundle?) {}
+            override fun onBeginningOfSpeech() {}
+            override fun onRmsChanged(v: Float) {}
+            override fun onBufferReceived(b: ByteArray?) {}
+            override fun onEndOfSpeech() {}
+            override fun onEvent(t: Int, p: Bundle?) {}
+        })
+        r.startListening(i)
+        listening = true
+    }
+
+    val perm = rememberLauncherForActivityResult(ActivityResultContracts.RequestPermission()) { ok -> if (ok) startListen() }
+
+    Column(
+        Modifier.fillMaxWidth().padding(8.dp).animateContentSize().clip(RoundedCornerShape(26.dp))
+            .background(MaterialTheme.colorScheme.surfaceVariant).padding(horizontal = 8.dp, vertical = 4.dp)
+    ) {
+        if (menu) {
+            Row(Modifier.padding(8.dp), horizontalArrangement = Arrangement.spacedBy(10.dp)) {
+                SqBtn(Icons.Default.CameraAlt, "Câmera") { menu = false; cam.launch(null) }
+                SqBtn(Icons.Default.Image, "Fotos") { menu = false; pick.launch("image/*") }
+                SqBtn(Icons.Default.AttachFile, "Arquivos") { menu = false; files.launch("*/*") }
+            }
+        }
+        if (atts.isNotEmpty()) {
+            Row(Modifier.horizontalScroll(rememberScrollState()).padding(horizontal = 8.dp)) {
+                atts.toList().forEach { a ->
+                    AssistChip(
+                        onClick = { atts.remove(a) }, label = { Text(a.name, maxLines = 1) },
+                        trailingIcon = { Icon(Icons.Default.Close, null, Modifier.size(14.dp)) },
+                        modifier = Modifier.padding(end = 6.dp)
+                    )
+                }
+            }
+        }
+        TextField(
+            value = text, onValueChange = { text = it }, placeholder = { Text("Mensagem") },
+            minLines = if (focused) 4 else 1, maxLines = 8,
+            modifier = Modifier.fillMaxWidth().onFocusChanged { focused = it.isFocused },
+            colors = TextFieldDefaults.colors(
+                focusedContainerColor = Color.Transparent, unfocusedContainerColor = Color.Transparent,
+                focusedIndicatorColor = Color.Transparent, unfocusedIndicatorColor = Color.Transparent
+            )
+        )
+        Row(verticalAlignment = Alignment.CenterVertically) {
+            IconButton(onClick = { menu = !menu }) { Icon(Icons.Default.Add, null) }
+            Spacer(Modifier.weight(1f))
+            IconButton(onClick = {
+                if (listening) { recog?.stopListening(); listening = false }
+                else if (ContextCompat.checkSelfPermission(ctx, Manifest.permission.RECORD_AUDIO) == PackageManager.PERMISSION_GRANTED) startListen()
+                else perm.launch(Manifest.permission.RECORD_AUDIO)
+            }) {
+                Icon(if (listening) Icons.Default.Stop else Icons.Default.Mic, null, tint = if (listening) Color.Red else LocalContentColor.current)
+            }
+            FilledIconButton(
+                onClick = {
+                    val t = text
+                    val a = atts.toList()
+                    text = ""; atts.clear(); menu = false
+                    fm.clearFocus()
+                    vm.send(t, a)
+                },
+                enabled = !vm.busy && (text.isNotBlank() || atts.isNotEmpty())
+            ) { Icon(Icons.AutoMirrored.Filled.Send, null) }
+        }
+    }
+}
