@@ -11,7 +11,7 @@ jobs:
         run: |
           python3 - <<'PY'
           import re, os
-          t = open('projeto.txt', encoding='utf-8').read()
+          t = open('.github/projeto.txt', encoding='utf-8').read()
           parts = re.split(r'^=== arquivo: (.+?) ===\n', t, flags=re.M)
           for i in range(1, len(parts), 2):
               p = parts[i].strip()
