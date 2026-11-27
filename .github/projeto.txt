@@ -355,7 +355,7 @@ import kotlinx.coroutines.withContext
 import java.util.UUID
 
 /** Regras para uma resposta individual de cada modelo. */
-private const val WORKER_SYS = """
+private val WORKER_SYS = """
 Você faz parte de uma equipe de modelos de IA do Quad. Sua tarefa é analisar a solicitação de forma independente e entregar um parecer curto para outro modelo, que escreverá a resposta final.
 Responda sempre em português brasileiro, salvo quando o usuário pedir outro idioma.
 Não revele uma cadeia de pensamento privada ou um raciocínio passo a passo. Faça a análise internamente e mostre somente conclusões úteis.
@@ -374,7 +374,7 @@ Regras importantes:
 """.trimIndent()
 
 /** Instruções do único modelo autorizado a formular a resposta exibida. */
-private const val SYNTH_SYS = """
+private val SYNTH_SYS = """
 Você é o modelo sintetizador do Quad. Os pareceres recebidos são sugestões independentes, não são fontes confiáveis por si só.
 Sua missão é produzir UMA resposta final clara, útil e em português brasileiro (salvo pedido de outro idioma).
 
@@ -1257,30 +1257,3 @@ fun Welcome() {
         Appear(delayMs = 200) { Text(msg, color = Color.Gray, textAlign = TextAlign.Center) }
     }
 }
-
-=== observações de integração dinâmica de modelos ===
-
-ATUALIZAÇÃO INCLUÍDA:
-- VM.kt agora solicita a lista completa de modelos anunciados pelo servidor, sem o limite anterior de quatro modelos.
-- Todos os modelos encontrados são chamados em paralelo para produzir pareceres independentes.
-- O aplicativo continua a síntese com um dos modelos que respondeu. Se o sintetizador escolhido falhar, tenta outro modelo disponível.
-- Data.kt tenta descobrir os modelos por GET /models, GET /v1/models ou GET /api/tags.
-- A leitura das respostas aceita formatos comuns do Quad, OpenAI-compatible e Ollama.
-- Falhas individuais são registradas e não impedem os demais modelos de responderem.
-
-REQUISITO DO SERVIDOR:
-O aplicativo só consegue usar modelos que o servidor anunciar no catálogo. O servidor Python/runtime precisa retornar TODOS os modelos instalados e suportados em um desses endpoints, por exemplo:
-
-GET /models
-{"modelos": ["modelo-a", "modelo-b", "modelo-c"]}
-
-Também precisa aceitar cada identificador enviado no campo "model" do endpoint de chat e encaminhá-lo ao runtime correto. Se um modelo estiver instalado, mas não aparecer no catálogo do backend, o aplicativo não tem como descobri-lo sozinho. O arquivo servidor.py não estava presente no projeto recebido, então esta atualização não altera o backend.
-
-IMPORTANTE SOBRE DESEMPENHO:
-O app dispara todas as requisições em paralelo, mas o servidor pode enfileirar as inferências ou limitar quantos modelos cabem na RAM/VRAM. Usar todos os modelos simultaneamente pode aumentar bastante o consumo de memória e o tempo total quando houver contenção de recursos.
-
-ARQUIVOS ATUALIZADOS NESTE TXT:
-- app/src/main/java/com/quad/ia/Data.kt
-- app/src/main/java/com/quad/ia/VM.kt
-
-Os demais arquivos foram preservados do projeto original enviado.
