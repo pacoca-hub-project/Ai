@@ -55,7 +55,7 @@ dependencies {
     <application
         android:label="Quad"
         android:usesCleartextTraffic="true"
-        android:theme="@android:style/Theme.DeviceDefault.Light.NoActionBar">
+        android:theme="@android:style/Theme.DeviceDefault.NoActionBar">
         <activity
             android:name=".MainActivity"
             android:exported="true"
@@ -132,7 +132,7 @@ object Store {
 }
 
 object Api {
-    var base = "http://127.0.0.1:8080"
+    var base = "http://127.0.0.1:8090"
 
     private fun call(path: String, body: JSONObject?): JSONObject {
         val c = URL(base + path).openConnection() as HttpURLConnection
@@ -372,7 +372,7 @@ fun highlight(code: String): AnnotatedString = buildAnnotatedString {
 
 @Composable
 fun MdView(text: String) {
-    Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
+    Column(verticalArrangement = Arrangement.spacedBy(12.dp)) {
         parseBlocks(text).forEach { b ->
             when (b) {
                 is Blk.Txt -> TextBlock(b.s)
@@ -386,16 +386,16 @@ fun MdView(text: String) {
 @Composable
 fun TextBlock(s: String) {
     val bg = MaterialTheme.colorScheme.surfaceVariant
-    Column(verticalArrangement = Arrangement.spacedBy(4.dp)) {
+    Column(verticalArrangement = Arrangement.spacedBy(6.dp)) {
         s.split("\n").forEach { l ->
             val t = l.trim()
             when {
-                t.isEmpty() -> Spacer(Modifier.height(2.dp))
-                t.startsWith("### ") -> Text(inline(t.drop(4), bg), fontSize = 17.sp, fontWeight = FontWeight.Bold)
-                t.startsWith("## ") -> Text(inline(t.drop(3), bg), fontSize = 20.sp, fontWeight = FontWeight.Bold)
-                t.startsWith("# ") -> Text(inline(t.drop(2), bg), fontSize = 24.sp, fontWeight = FontWeight.Bold)
+                t.isEmpty() -> Spacer(Modifier.height(4.dp))
+                t.startsWith("### ") -> Text(inline(t.drop(4), bg), fontSize = 15.sp, fontWeight = FontWeight.Bold)
+                t.startsWith("## ") -> Text(inline(t.drop(3), bg), fontSize = 17.sp, fontWeight = FontWeight.Bold)
+                t.startsWith("# ") -> Text(inline(t.drop(2), bg), fontSize = 19.sp, fontWeight = FontWeight.Bold)
                 t.startsWith("- ") || t.startsWith("* ") -> Row {
-                    Text("•  ")
+                    Text("-  ", color = MaterialTheme.colorScheme.primary)
                     Text(inline(t.drop(2), bg), Modifier.weight(1f))
                 }
                 else -> Text(inline(t, bg))
@@ -408,9 +408,9 @@ fun TextBlock(s: String) {
 fun CodeBlock(lang: String, code: String) {
     val clip = LocalClipboardManager.current
     var copied by remember { mutableStateOf(false) }
-    Column(Modifier.fillMaxWidth().clip(RoundedCornerShape(10.dp)).background(Color(0xFF1E1E1E))) {
+    Column(Modifier.fillMaxWidth().clip(RoundedCornerShape(2.dp)).background(Color(0xFF101010)).border(1.dp, Color(0xFF2A2A2A), RoundedCornerShape(2.dp))) {
         Row(
-            Modifier.fillMaxWidth().background(Color(0xFF2D2D2D)).padding(start = 12.dp, end = 4.dp),
+            Modifier.fillMaxWidth().background(Color(0xFF1A1A1A)).padding(start = 14.dp, end = 4.dp),
             verticalAlignment = Alignment.CenterVertically
         ) {
             Text(lang.ifBlank { "código" }, color = Color(0xFF9CDCFE), fontSize = 12.sp, modifier = Modifier.weight(1f))
@@ -421,8 +421,8 @@ fun CodeBlock(lang: String, code: String) {
             }
         }
         Text(
-            highlight(code), color = Color(0xFFD4D4D4), fontFamily = FontFamily.Monospace, fontSize = 13.sp,
-            modifier = Modifier.horizontalScroll(rememberScrollState()).padding(12.dp)
+            highlight(code), color = Color(0xFFD4D4D4), fontFamily = FontFamily.Monospace, fontSize = 13.sp, lineHeight = 20.sp,
+            modifier = Modifier.horizontalScroll(rememberScrollState()).padding(14.dp)
         )
     }
 }
@@ -432,13 +432,13 @@ fun FileCard(name: String, content: String) {
     val ctx = LocalContext.current
     var done by remember { mutableStateOf(false) }
     val ext = name.substringAfterLast('.', "txt").uppercase()
-    val shape = RoundedCornerShape(14.dp)
+    val shape = RoundedCornerShape(2.dp)
     Row(
-        Modifier.fillMaxWidth().clip(shape).border(1.dp, MaterialTheme.colorScheme.outlineVariant, shape).padding(12.dp),
+        Modifier.fillMaxWidth().clip(shape).border(1.dp, MaterialTheme.colorScheme.outlineVariant, shape).padding(14.dp),
         verticalAlignment = Alignment.CenterVertically
     ) {
-        Box(Modifier.size(48.dp).clip(RoundedCornerShape(10.dp)).background(Color(0xFFF8EBD6)), contentAlignment = Alignment.Center) {
-            Icon(Icons.Default.Code, null, tint = Color(0xFF8A4B00))
+        Box(Modifier.size(44.dp).clip(RoundedCornerShape(2.dp)).background(Color(0xFF1E1E1E)), contentAlignment = Alignment.Center) {
+            Icon(Icons.Default.Code, null, tint = MaterialTheme.colorScheme.primary)
         }
         Spacer(Modifier.width(12.dp))
         Column(Modifier.weight(1f)) {
@@ -482,7 +482,18 @@ import androidx.activity.ComponentActivity
 import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.compose.setContent
 import androidx.activity.result.contract.ActivityResultContracts
-import androidx.compose.animation.animateContentSize
+import androidx.compose.animation.*
+import androidx.compose.animation.core.*
+import androidx.compose.foundation.border
+import androidx.compose.ui.graphics.graphicsLayer
+import androidx.compose.ui.graphics.RectangleShape
+import androidx.compose.ui.text.TextStyle
+import androidx.compose.ui.unit.TextUnit
+import androidx.compose.material.icons.automirrored.filled.Send as SendIcon
+import kotlin.math.abs
+import kotlin.math.sin
+import androidx.compose.ui.text.style.TextAlign
+import androidx.compose.ui.text.font.FontFamily
 import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.horizontalScroll
@@ -520,8 +531,27 @@ class MainActivity : ComponentActivity() {
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
         setContent {
-            MaterialTheme(colorScheme = if (isSystemInDarkTheme()) darkColorScheme() else lightColorScheme()) {
-                Surface(Modifier.fillMaxSize(), color = MaterialTheme.colorScheme.background) { App() }
+            val mono = FontFamily.Monospace
+            val bt = TextStyle(fontFamily = mono, fontSize = 15.sp, lineHeight = 23.sp)
+            val ty = Typography().copy(
+                bodyLarge = bt, bodyMedium = bt, bodySmall = bt.copy(fontSize = 12.sp, lineHeight = 18.sp),
+                labelLarge = bt, labelMedium = bt.copy(fontSize = 12.sp), titleMedium = bt, titleLarge = bt.copy(fontSize = 16.sp)
+            )
+            val cs = darkColorScheme(
+                primary = Color(0xFFFAB283), onPrimary = Color(0xFF0A0A0A),
+                background = Color(0xFF0A0A0A), onBackground = Color(0xFFEEEEEE),
+                surface = Color(0xFF0A0A0A), onSurface = Color(0xFFEEEEEE),
+                surfaceVariant = Color(0xFF141414), onSurfaceVariant = Color(0xFFB0B0B0),
+                primaryContainer = Color(0xFF141414), onPrimaryContainer = Color(0xFFEEEEEE),
+                secondaryContainer = Color(0xFF1E1E1E), onSecondaryContainer = Color(0xFFEEEEEE),
+                outline = Color(0xFF3A3A3A), outlineVariant = Color(0xFF2A2A2A),
+                surfaceContainerLow = Color(0xFF0F0F0F), surfaceContainer = Color(0xFF0F0F0F),
+                surfaceContainerHigh = Color(0xFF141414), surfaceContainerHighest = Color(0xFF141414)
+            )
+            MaterialTheme(colorScheme = cs, typography = ty) {
+                Surface(Modifier.fillMaxSize(), color = MaterialTheme.colorScheme.background) {
+                    ProvideTextStyle(bt) { App() }
+                }
             }
         }
     }
@@ -533,17 +563,17 @@ fun App(vm: VM = viewModel()) {
     val drawer = rememberDrawerState(DrawerValue.Closed)
     val scope = rememberCoroutineScope()
     ModalNavigationDrawer(drawerState = drawer, drawerContent = {
-        ModalDrawerSheet {
-            Text("Conversas", Modifier.padding(16.dp), fontSize = 20.sp, fontWeight = FontWeight.Bold)
+        ModalDrawerSheet(drawerShape = RectangleShape) {
+            Text("conversas", Modifier.padding(16.dp), fontSize = 16.sp, fontWeight = FontWeight.Bold, color = MaterialTheme.colorScheme.primary)
             NavigationDrawerItem(
-                label = { Text("Nova conversa") }, icon = { Icon(Icons.Default.Add, null) }, selected = false,
+                label = { Text("Nova conversa") }, icon = { Icon(Icons.Default.Add, null) }, selected = false, shape = RoundedCornerShape(2.dp),
                 onClick = { vm.newChat(); scope.launch { drawer.close() } },
                 modifier = Modifier.padding(horizontal = 12.dp)
             )
             LazyColumn {
                 items(vm.chats, key = { it.id }) { c ->
                     NavigationDrawerItem(
-                        label = { Text(c.title, maxLines = 1) }, selected = c.id == vm.cur,
+                        label = { Text(c.title, maxLines = 1) }, selected = c.id == vm.cur, shape = RoundedCornerShape(2.dp),
                         onClick = { vm.open(c.id); scope.launch { drawer.close() } },
                         badge = { IconButton(onClick = { vm.delete(c.id) }) { Icon(Icons.Default.Delete, null) } },
                         modifier = Modifier.padding(horizontal = 12.dp)
@@ -553,11 +583,14 @@ fun App(vm: VM = viewModel()) {
         }
     }) {
         Scaffold(topBar = {
-            TopAppBar(
-                title = { Text("Quad") },
-                navigationIcon = { IconButton(onClick = { scope.launch { drawer.open() } }) { Icon(Icons.Default.Menu, null) } },
-                actions = { IconButton(onClick = { vm.newChat() }) { Icon(Icons.Default.Add, null) } }
-            )
+            Column {
+                Row(Modifier.fillMaxWidth().height(54.dp).padding(horizontal = 8.dp), verticalAlignment = Alignment.CenterVertically) {
+                    IconButton(onClick = { scope.launch { drawer.open() } }) { Icon(Icons.Default.Menu, null) }
+                    Text("quad", Modifier.weight(1f), fontWeight = FontWeight.Bold, color = MaterialTheme.colorScheme.primary)
+                    IconButton(onClick = { vm.newChat() }) { Icon(Icons.Default.Add, null) }
+                }
+                HorizontalDivider(color = MaterialTheme.colorScheme.outlineVariant)
+            }
         }) { pad ->
             Column(Modifier.padding(pad).fillMaxSize()) {
                 Messages(vm, Modifier.weight(1f))
@@ -576,16 +609,16 @@ fun Messages(vm: VM, mod: Modifier) {
     }
     if (msgs.isEmpty()) {
         Box(mod.fillMaxWidth(), contentAlignment = Alignment.Center) {
-            Text("Pergunte algo. As IAs respondem juntas.", color = Color.Gray)
+            Welcome()
         }
     } else {
         LazyColumn(
-            state = st, modifier = mod.fillMaxWidth(), contentPadding = PaddingValues(12.dp),
-            verticalArrangement = Arrangement.spacedBy(14.dp)
+            state = st, modifier = mod.fillMaxWidth(), contentPadding = PaddingValues(16.dp, 16.dp, 16.dp, 24.dp),
+            verticalArrangement = Arrangement.spacedBy(22.dp)
         ) {
             items(msgs.size) { i ->
                 val m = msgs[i]
-                if (m.role == "user") UserBubble(m) else BotMsg(m)
+                Appear { if (m.role == "user") UserBubble(m) else BotMsg(m) }
             }
         }
     }
@@ -594,12 +627,15 @@ fun Messages(vm: VM, mod: Modifier) {
 @Composable
 fun UserBubble(m: Msg) {
     Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.End) {
-        Column(
-            Modifier.widthIn(max = 300.dp).clip(RoundedCornerShape(18.dp))
-                .background(MaterialTheme.colorScheme.primaryContainer).padding(12.dp, 8.dp)
+        Row(
+            Modifier.widthIn(max = 330.dp).height(IntrinsicSize.Min).clip(RoundedCornerShape(2.dp))
+                .background(MaterialTheme.colorScheme.surfaceVariant)
         ) {
-            m.attach.forEach { Text("📎 $it", fontSize = 12.sp) }
-            if (m.text.isNotBlank()) Text(m.text)
+            Box(Modifier.width(2.dp).fillMaxHeight().background(MaterialTheme.colorScheme.primary))
+            Column(Modifier.padding(14.dp, 10.dp)) {
+                m.attach.forEach { Text("+ $it", fontSize = 12.sp, color = Color.Gray) }
+                if (m.text.isNotBlank()) Text(m.text)
+            }
         }
     }
 }
@@ -608,38 +644,44 @@ fun UserBubble(m: Msg) {
 fun BotMsg(m: Msg) {
     var open by remember { mutableStateOf(false) }
     val show = open || m.busy
-    Column(Modifier.fillMaxWidth()) {
+    val rot by animateFloatAsState(if (show) 180f else 0f, tween(220, easing = FastOutSlowInEasing), label = "rot")
+    Column(Modifier.fillMaxWidth().animateContentSize(tween(240, easing = FastOutSlowInEasing))) {
         if (m.think.isNotEmpty() || m.busy) {
-            Row(Modifier.clickable { open = !open }.padding(vertical = 4.dp), verticalAlignment = Alignment.CenterVertically) {
-                Text(if (m.busy) "Pensando…" else "Pensou por ${m.secs} segundos", color = Color.Gray, fontSize = 15.sp)
-                Icon(if (show) Icons.Default.KeyboardArrowUp else Icons.Default.KeyboardArrowDown, null, tint = Color.Gray)
+            Row(Modifier.clip(RoundedCornerShape(2.dp)).clickable { open = !open }.padding(vertical = 6.dp, horizontal = 2.dp), verticalAlignment = Alignment.CenterVertically) {
+                Text(if (m.busy) "pensando" else "pensou ${m.secs}s", color = Color.Gray, fontSize = 13.sp)
+                Icon(Icons.Default.KeyboardArrowDown, null, Modifier.size(18.dp).graphicsLayer { rotationZ = rot }, tint = Color.Gray)
             }
-            if (show && m.think.isNotEmpty()) {
+            AnimatedVisibility(
+                show && m.think.isNotEmpty(),
+                enter = expandVertically(tween(240, easing = FastOutSlowInEasing)) + fadeIn(tween(240)),
+                exit = shrinkVertically(tween(200, easing = FastOutSlowInEasing)) + fadeOut(tween(160))
+            ) {
                 Row(Modifier.height(IntrinsicSize.Min)) {
-                    Box(Modifier.width(2.dp).fillMaxHeight().background(Color(0x33888888)))
-                    Column(Modifier.padding(start = 12.dp, bottom = 8.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                    Box(Modifier.width(1.dp).fillMaxHeight().background(MaterialTheme.colorScheme.outlineVariant))
+                    Column(Modifier.padding(start = 14.dp, top = 4.dp, bottom = 10.dp), verticalArrangement = Arrangement.spacedBy(10.dp)) {
                         m.think.forEach {
                             Text(
                                 buildAnnotatedString {
-                                    withStyle(SpanStyle(fontWeight = FontWeight.Bold)) { append(it.model + ": ") }
+                                    withStyle(SpanStyle(fontWeight = FontWeight.Bold, color = Color(0xFFFAB283))) { append(it.model + ": ") }
                                     append(it.text)
                                 },
-                                color = Color.Gray, fontSize = 14.sp
+                                color = Color.Gray, fontSize = 12.sp
                             )
                         }
                     }
                 }
             }
         }
-        if (m.busy) LinearProgressIndicator(Modifier.fillMaxWidth().padding(top = 8.dp))
-        else MdView(m.text)
+        if (m.busy) Box(Modifier.padding(top = 8.dp)) { Blink() }
+        else Appear { MdView(m.text) }
     }
 }
 
 @Composable
 fun SqBtn(icon: ImageVector, label: String, onClick: () -> Unit) {
     Column(
-        Modifier.size(84.dp).clip(RoundedCornerShape(16.dp)).background(MaterialTheme.colorScheme.surface).clickable(onClick = onClick),
+        Modifier.size(84.dp).clip(RoundedCornerShape(2.dp)).background(MaterialTheme.colorScheme.surface)
+            .border(1.dp, MaterialTheme.colorScheme.outlineVariant, RoundedCornerShape(2.dp)).clickable(onClick = onClick),
         horizontalAlignment = Alignment.CenterHorizontally, verticalArrangement = Arrangement.Center
     ) {
         Icon(icon, null)
@@ -668,6 +710,7 @@ fun readText(ctx: Context, u: Uri): String? = try {
     null
 }
 
+@OptIn(ExperimentalMaterial3Api::class)
 @Composable
 fun InputBar(vm: VM) {
     val ctx = LocalContext.current
@@ -676,6 +719,11 @@ fun InputBar(vm: VM) {
     var menu by remember { mutableStateOf(false) }
     var focused by remember { mutableStateOf(false) }
     var listening by remember { mutableStateOf(false) }
+    var level by remember { mutableStateOf(0f) }
+    var listenBase by remember { mutableStateOf("") }
+    val ign = remember { booleanArrayOf(false) }
+    val sheet = rememberModalBottomSheetState(skipPartiallyExpanded = true)
+    val sheetScope = rememberCoroutineScope()
     val atts = remember { mutableStateListOf<Att>() }
 
     val cam = rememberLauncherForActivityResult(ActivityResultContracts.TakePicturePreview()) { bmp ->
@@ -699,18 +747,19 @@ fun InputBar(vm: VM) {
             putExtra(RecognizerIntent.EXTRA_PARTIAL_RESULTS, true)
         }
         val base = text
+        listenBase = base; ign[0] = false; level = 0f
         r.setRecognitionListener(object : RecognitionListener {
             override fun onResults(b: Bundle?) {
-                b?.getStringArrayList(SpeechRecognizer.RESULTS_RECOGNITION)?.firstOrNull()?.let { text = (base + " " + it).trim() }
+                if (!ign[0]) b?.getStringArrayList(SpeechRecognizer.RESULTS_RECOGNITION)?.firstOrNull()?.let { text = (base + " " + it).trim() }
                 listening = false
             }
             override fun onPartialResults(b: Bundle?) {
-                b?.getStringArrayList(SpeechRecognizer.RESULTS_RECOGNITION)?.firstOrNull()?.let { text = (base + " " + it).trim() }
+                if (!ign[0]) b?.getStringArrayList(SpeechRecognizer.RESULTS_RECOGNITION)?.firstOrNull()?.let { text = (base + " " + it).trim() }
             }
             override fun onError(e: Int) { listening = false }
             override fun onReadyForSpeech(p: Bundle?) {}
             override fun onBeginningOfSpeech() {}
-            override fun onRmsChanged(v: Float) {}
+            override fun onRmsChanged(v: Float) { level = ((v + 2f) / 12f).coerceIn(0f, 1f) }
             override fun onBufferReceived(b: ByteArray?) {}
             override fun onEndOfSpeech() {}
             override fun onEvent(t: Int, p: Bundle?) {}
@@ -721,22 +770,42 @@ fun InputBar(vm: VM) {
 
     val perm = rememberLauncherForActivityResult(ActivityResultContracts.RequestPermission()) { ok -> if (ok) startListen() }
 
+    fun doSend() {
+        val t = text
+        val a = atts.toList()
+        text = ""; atts.clear(); menu = false
+        fm.clearFocus()
+        vm.send(t, a)
+    }
+    fun pickThen(f: () -> Unit) {
+        sheetScope.launch { sheet.hide() }.invokeOnCompletion { menu = false; f() }
+    }
+    val sc by animateFloatAsState(if (!vm.busy && (text.isNotBlank() || atts.isNotEmpty())) 1f else 0.9f, tween(180), label = "sc")
+    val borderC by animateColorAsState(if (focused) MaterialTheme.colorScheme.primary else MaterialTheme.colorScheme.outlineVariant, tween(200), label = "bc")
     Column(
-        Modifier.fillMaxWidth().padding(8.dp).animateContentSize().clip(RoundedCornerShape(26.dp))
-            .background(MaterialTheme.colorScheme.surfaceVariant).padding(horizontal = 8.dp, vertical = 4.dp)
+        Modifier.fillMaxWidth().padding(horizontal = 12.dp, vertical = 10.dp).animateContentSize(tween(220, easing = FastOutSlowInEasing))
+            .clip(RoundedCornerShape(2.dp)).background(MaterialTheme.colorScheme.surfaceVariant)
+            .border(1.dp, borderC, RoundedCornerShape(2.dp)).padding(horizontal = 10.dp, vertical = 6.dp)
     ) {
-        if (menu) {
-            Row(Modifier.padding(8.dp), horizontalArrangement = Arrangement.spacedBy(10.dp)) {
-                SqBtn(Icons.Default.CameraAlt, "Câmera") { menu = false; cam.launch(null) }
-                SqBtn(Icons.Default.Image, "Fotos") { menu = false; pick.launch("image/*") }
-                SqBtn(Icons.Default.AttachFile, "Arquivos") { menu = false; files.launch("*/*") }
+        if (menu) ModalBottomSheet(
+            onDismissRequest = { menu = false }, sheetState = sheet,
+            shape = RoundedCornerShape(topStart = 4.dp, topEnd = 4.dp),
+            containerColor = Color(0xFF0F0F0F), contentColor = MaterialTheme.colorScheme.onSurface
+        ) {
+            Column(Modifier.padding(horizontal = 16.dp).padding(bottom = 28.dp)) {
+                Text("adicionar à conversa", fontWeight = FontWeight.Bold, color = MaterialTheme.colorScheme.primary, modifier = Modifier.padding(bottom = 16.dp))
+                Row(horizontalArrangement = Arrangement.spacedBy(10.dp)) {
+                    SheetBtn(Icons.Default.CameraAlt, "câmera", Modifier.weight(1f)) { pickThen { cam.launch(null) } }
+                    SheetBtn(Icons.Default.Image, "fotos", Modifier.weight(1f)) { pickThen { pick.launch("image/*") } }
+                    SheetBtn(Icons.Default.AttachFile, "arquivos", Modifier.weight(1f)) { pickThen { files.launch("*/*") } }
+                }
             }
         }
         if (atts.isNotEmpty()) {
             Row(Modifier.horizontalScroll(rememberScrollState()).padding(horizontal = 8.dp)) {
                 atts.toList().forEach { a ->
                     AssistChip(
-                        onClick = { atts.remove(a) }, label = { Text(a.name, maxLines = 1) },
+                        shape = RoundedCornerShape(2.dp), onClick = { atts.remove(a) }, label = { Text(a.name, maxLines = 1) },
                         trailingIcon = { Icon(Icons.Default.Close, null, Modifier.size(14.dp)) },
                         modifier = Modifier.padding(end = 6.dp)
                     )
@@ -744,34 +813,109 @@ fun InputBar(vm: VM) {
             }
         }
         TextField(
-            value = text, onValueChange = { text = it }, placeholder = { Text("Mensagem") },
-            minLines = if (focused) 4 else 1, maxLines = 8,
+            value = text, onValueChange = { text = it }, placeholder = { Text(if (listening) "ouvindo…" else "mensagem", color = Color.Gray) },
+            minLines = if (focused) 3 else 1, maxLines = 8,
             modifier = Modifier.fillMaxWidth().onFocusChanged { focused = it.isFocused },
             colors = TextFieldDefaults.colors(
                 focusedContainerColor = Color.Transparent, unfocusedContainerColor = Color.Transparent,
                 focusedIndicatorColor = Color.Transparent, unfocusedIndicatorColor = Color.Transparent
             )
         )
-        Row(verticalAlignment = Alignment.CenterVertically) {
-            IconButton(onClick = { menu = !menu }) { Icon(Icons.Default.Add, null) }
-            Spacer(Modifier.weight(1f))
-            IconButton(onClick = {
-                if (listening) { recog?.stopListening(); listening = false }
-                else if (ContextCompat.checkSelfPermission(ctx, Manifest.permission.RECORD_AUDIO) == PackageManager.PERMISSION_GRANTED) startListen()
-                else perm.launch(Manifest.permission.RECORD_AUDIO)
-            }) {
-                Icon(if (listening) Icons.Default.Stop else Icons.Default.Mic, null, tint = if (listening) Color.Red else LocalContentColor.current)
+        AnimatedContent(listening, transitionSpec = { fadeIn(tween(200)) togetherWith fadeOut(tween(120)) }, label = "bar") { lis ->
+            if (lis) Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
+                SqIcon(Icons.Default.Close) { ign[0] = true; recog?.cancel(); listening = false; text = listenBase }
+                Wave(level, Modifier.weight(1f).padding(horizontal = 14.dp).height(32.dp))
+                SqIcon(Icons.Default.Stop, MaterialTheme.colorScheme.primary) { recog?.stopListening(); listening = false }
+                Spacer(Modifier.width(8.dp))
+                FilledIconButton(
+                    onClick = { ign[0] = true; recog?.stopListening(); listening = false; doSend() },
+                    shape = RoundedCornerShape(2.dp),
+                    enabled = !vm.busy && text.isNotBlank()
+                ) { Icon(Icons.AutoMirrored.Filled.Send, null) }
+            } else Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
+                SqIcon(Icons.Default.Add) { menu = true }
+                Spacer(Modifier.weight(1f))
+                SqIcon(Icons.Default.Mic) {
+                    if (ContextCompat.checkSelfPermission(ctx, Manifest.permission.RECORD_AUDIO) == PackageManager.PERMISSION_GRANTED) startListen()
+                    else perm.launch(Manifest.permission.RECORD_AUDIO)
+                }
+                Spacer(Modifier.width(8.dp))
+                FilledIconButton(
+                    shape = RoundedCornerShape(2.dp), modifier = Modifier.graphicsLayer { scaleX = sc; scaleY = sc },
+                    onClick = { doSend() },
+                    enabled = !vm.busy && (text.isNotBlank() || atts.isNotEmpty())
+                ) { Icon(Icons.AutoMirrored.Filled.Send, null) }
             }
-            FilledIconButton(
-                onClick = {
-                    val t = text
-                    val a = atts.toList()
-                    text = ""; atts.clear(); menu = false
-                    fm.clearFocus()
-                    vm.send(t, a)
-                },
-                enabled = !vm.busy && (text.isNotBlank() || atts.isNotEmpty())
-            ) { Icon(Icons.AutoMirrored.Filled.Send, null) }
         }
+    }
+}
+
+@Composable
+fun Appear(delayMs: Int = 0, content: @Composable () -> Unit) {
+    val a = remember { Animatable(0f) }
+    LaunchedEffect(Unit) { a.animateTo(1f, tween(320, delayMillis = delayMs, easing = FastOutSlowInEasing)) }
+    Box(Modifier.graphicsLayer { alpha = a.value; translationY = (1f - a.value) * 14f }) { content() }
+}
+
+@Composable
+fun Blink(size: TextUnit = TextUnit.Unspecified) {
+    val tr = rememberInfiniteTransition(label = "blink")
+    val a by tr.animateFloat(0.1f, 1f, infiniteRepeatable(tween(650, easing = FastOutSlowInEasing), RepeatMode.Reverse), label = "a")
+    Text("█", fontSize = size, color = MaterialTheme.colorScheme.primary, modifier = Modifier.graphicsLayer { alpha = a })
+}
+
+@Composable
+fun SqIcon(icon: ImageVector, tint: Color = Color.Unspecified, onClick: () -> Unit) {
+    Box(
+        Modifier.size(40.dp).clip(RoundedCornerShape(2.dp)).background(Color(0xFF1E1E1E)).clickable(onClick = onClick),
+        contentAlignment = Alignment.Center
+    ) { Icon(icon, null, tint = if (tint == Color.Unspecified) LocalContentColor.current else tint) }
+}
+
+@Composable
+fun SheetBtn(icon: ImageVector, label: String, mod: Modifier, onClick: () -> Unit) {
+    Column(
+        mod.height(96.dp).clip(RoundedCornerShape(2.dp)).background(Color(0xFF1A1A1A))
+            .border(1.dp, MaterialTheme.colorScheme.outlineVariant, RoundedCornerShape(2.dp)).clickable(onClick = onClick),
+        horizontalAlignment = Alignment.CenterHorizontally, verticalArrangement = Arrangement.Center
+    ) {
+        Icon(icon, null, tint = MaterialTheme.colorScheme.primary)
+        Spacer(Modifier.height(8.dp))
+        Text(label, fontSize = 13.sp)
+    }
+}
+
+@Composable
+fun Wave(level: Float, mod: Modifier) {
+    val lv by animateFloatAsState(level, tween(120), label = "lv")
+    val tr = rememberInfiniteTransition(label = "w")
+    val ph by tr.animateFloat(0f, 6.2832f, infiniteRepeatable(tween(1100, easing = LinearEasing)), label = "p")
+    Row(mod, horizontalArrangement = Arrangement.SpaceEvenly, verticalAlignment = Alignment.CenterVertically) {
+        repeat(26) { i ->
+            val k = 0.25f + 0.75f * abs(sin(ph + i * 0.55f))
+            val h = 3f + 26f * (0.12f + lv) * k
+            Box(Modifier.width(3.dp).height(h.dp).background(MaterialTheme.colorScheme.onSurface))
+        }
+    }
+}
+
+@Composable
+fun Welcome() {
+    val h = remember { java.util.Calendar.getInstance().get(java.util.Calendar.HOUR_OF_DAY) }
+    val msg = remember {
+        when (h) {
+            in 5..11 -> listOf("bom dia. o que vamos construir hoje?", "manhã livre. por onde começamos?", "café pronto? manda a primeira ideia.", "dia novo, código novo.")
+            in 12..17 -> listOf("boa tarde. em que posso ajudar?", "tarde de foco. o que vem agora?", "me conta o que você precisa.", "bora resolver isso juntos?")
+            in 18..22 -> listOf("boa noite. vamos resolver algo?", "noite boa pra codar.", "o que falta fazer antes de fechar o dia?", "manda ver, estou ouvindo.")
+            else -> listOf("madrugada, hein. no que está trabalhando?", "ainda acordado? vamos ver isso juntos.", "silêncio total, ótimo pra focar.", "sem pressa. o que você precisa?")
+        }.random()
+    }
+    Column(Modifier.padding(32.dp), horizontalAlignment = Alignment.CenterHorizontally) {
+        Appear { Row(verticalAlignment = Alignment.CenterVertically) {
+            Text("quad", fontSize = 44.sp, fontWeight = FontWeight.Bold, color = MaterialTheme.colorScheme.primary)
+            Blink(40.sp)
+        } }
+        Spacer(Modifier.height(14.dp))
+        Appear(delayMs = 200) { Text(msg, color = Color.Gray, textAlign = TextAlign.Center) }
     }
 }
