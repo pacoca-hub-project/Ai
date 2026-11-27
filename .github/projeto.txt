@@ -72,10 +72,13 @@ package com.quad.ia
 
 import org.json.JSONArray
 import org.json.JSONObject
+import org.json.JSONTokener
 import java.io.File
+import java.io.IOException
 import java.net.HttpURLConnection
 import java.net.URL
 
+// Mantém os mesmos modelos de dados usados pela interface.
 data class Think(val model: String, val text: String)
 
 data class Msg(
@@ -88,77 +91,248 @@ data class Msg(
 )
 
 data class Chat(val id: String, val title: String, val msgs: List<Msg>)
-
 data class Att(val name: String, val text: String?)
 
 object Store {
     fun save(dir: File, chats: List<Chat>) {
         val arr = JSONArray()
-        chats.forEach { c ->
-            val ma = JSONArray()
-            c.msgs.forEach { m ->
-                val ta = JSONArray()
-                m.think.forEach { ta.put(JSONObject().put("m", it.model).put("t", it.text)) }
-                ma.put(
-                    JSONObject().put("role", m.role).put("text", m.text).put("secs", m.secs)
-                        .put("attach", JSONArray(m.attach)).put("think", ta)
+        chats.forEach { chat ->
+            val messages = JSONArray()
+            chat.msgs.forEach { message ->
+                val thoughts = JSONArray()
+                message.think.forEach { thought ->
+                    thoughts.put(JSONObject().put("m", thought.model).put("t", thought.text))
+                }
+                messages.put(
+                    JSONObject()
+                        .put("role", message.role)
+                        .put("text", message.text)
+                        .put("secs", message.secs)
+                        .put("attach", JSONArray(message.attach))
+                        .put("think", thoughts)
                 )
             }
-            arr.put(JSONObject().put("id", c.id).put("title", c.title).put("msgs", ma))
+            arr.put(JSONObject().put("id", chat.id).put("title", chat.title).put("msgs", messages))
         }
         File(dir, "chats.json").writeText(arr.toString())
     }
 
     fun load(dir: File): List<Chat> = try {
         val arr = JSONArray(File(dir, "chats.json").readText())
-        (0 until arr.length()).map { i ->
-            val o = arr.getJSONObject(i)
-            val ma = o.getJSONArray("msgs")
-            Chat(o.getString("id"), o.getString("title"), (0 until ma.length()).map { j ->
-                val m = ma.getJSONObject(j)
-                val ta = m.getJSONArray("think")
-                val aa = m.getJSONArray("attach")
-                Msg(
-                    m.getString("role"), m.getString("text"),
-                    (0 until ta.length()).map { Think(ta.getJSONObject(it).getString("m"), ta.getJSONObject(it).getString("t")) },
-                    m.getInt("secs"),
-                    (0 until aa.length()).map { aa.getString(it) }
-                )
-            })
+        (0 until arr.length()).map { index ->
+            val chat = arr.getJSONObject(index)
+            val messages = chat.getJSONArray("msgs")
+            Chat(
+                chat.getString("id"),
+                chat.getString("title"),
+                (0 until messages.length()).map { messageIndex ->
+                    val message = messages.getJSONObject(messageIndex)
+                    val thoughts = message.optJSONArray("think") ?: JSONArray()
+                    val attachments = message.optJSONArray("attach") ?: JSONArray()
+                    Msg(
+                        role = message.getString("role"),
+                        text = message.getString("text"),
+                        think = (0 until thoughts.length()).map { thoughtIndex ->
+                            val thought = thoughts.getJSONObject(thoughtIndex)
+                            Think(thought.getString("m"), thought.getString("t"))
+                        },
+                        secs = message.optInt("secs", 0),
+                        attach = (0 until attachments.length()).map { attachments.getString(it) }
+                    )
+                }
+            )
         }
-    } catch (e: Exception) {
+    } catch (_: Exception) {
         emptyList()
     }
 }
 
+/** Erro HTTP com status disponível para escolher endpoints compatíveis sem repetir inferências. */
+private class ApiHttpException(val status: Int, message: String) : IOException(message)
+
 object Api {
+    // 127.0.0.1 funciona quando o servidor está no mesmo aparelho Android.
+    // Para servidor remoto, altere para o endereço acessível pelo aparelho.
     var base = "http://127.0.0.1:8090"
 
-    private fun call(path: String, body: JSONObject?): JSONObject {
-        val c = URL(base + path).openConnection() as HttpURLConnection
-        c.connectTimeout = 5000
-        c.readTimeout = 900000
-        if (body != null) {
-            c.requestMethod = "POST"
-            c.doOutput = true
-            c.setRequestProperty("Content-Type", "application/json")
-            c.outputStream.use { it.write(body.toString().toByteArray()) }
+    private fun requestRaw(path: String, body: JSONObject?): String {
+        val connection = (URL(base.trimEnd('/') + path).openConnection() as HttpURLConnection).apply {
+            requestMethod = if (body == null) "GET" else "POST"
+            connectTimeout = 5_000
+            readTimeout = 180_000
+            useCaches = false
+            doInput = true
+            setRequestProperty("Accept", "application/json")
+            setRequestProperty("Connection", "keep-alive")
+            if (body != null) {
+                doOutput = true
+                setRequestProperty("Content-Type", "application/json; charset=utf-8")
+            }
         }
-        val s = if (c.responseCode < 400) c.inputStream else c.errorStream
-        return JSONObject(s.bufferedReader().readText())
+
+        try {
+            if (body != null) {
+                connection.outputStream.use { output ->
+                    output.write(body.toString().toByteArray(Charsets.UTF_8))
+                }
+            }
+
+            val status = connection.responseCode
+            val stream = if (status in 200..299) connection.inputStream else connection.errorStream
+            val raw = stream?.bufferedReader(Charsets.UTF_8)?.use { it.readText() }.orEmpty()
+            if (status !in 200..299) {
+                throw ApiHttpException(status, "HTTP $status em $path: ${raw.take(500)}")
+            }
+            if (raw.isBlank()) throw IOException("O servidor retornou uma resposta vazia em $path.")
+            return raw
+        } finally {
+            connection.disconnect()
+        }
     }
 
+    private fun requestObject(path: String, body: JSONObject?): JSONObject {
+        val raw = requestRaw(path, body)
+        return try {
+            JSONTokener(raw).nextValue() as? JSONObject
+                ?: throw IOException("A resposta de $path não é um objeto JSON.")
+        } catch (error: Exception) {
+            if (error is IOException) throw error
+            throw IOException("JSON inválido em $path: ${raw.take(300)}", error)
+        }
+    }
+
+    /** Extrai nomes de respostas de APIs comuns: Quad, OpenAI-compatible e Ollama. */
+    private fun collectModels(value: Any?, depth: Int = 0): List<String> {
+        if (depth > 4 || value == null || value == JSONObject.NULL) return emptyList()
+
+        if (value is JSONArray) {
+            return (0 until value.length()).mapNotNull { index ->
+                val item = value.opt(index)
+                when (item) {
+                    is String -> item.trim().takeIf { it.isNotEmpty() }
+                    is JSONObject -> listOf("id", "name", "model", "model_id", "path")
+                        .firstNotNullOfOrNull { key ->
+                            item.optString(key, "").trim().takeIf { it.isNotEmpty() }
+                        }
+                    else -> null
+                }
+            }
+        }
+
+        if (value is JSONObject) {
+            // O endpoint original do Quad usa "modelos"; outros servidores usam
+            // "models" ou o formato OpenAI-compatible { "data": [...] }.
+            val listKeys = listOf("modelos", "models", "data", "available_models", "installed_models", "items")
+            for (key in listKeys) {
+                val candidate = value.opt(key)
+                when (candidate) {
+                    is JSONArray -> return collectModels(candidate, depth + 1)
+                    is JSONObject -> {
+                        val nested = collectModels(candidate, depth + 1)
+                        if (nested.isNotEmpty()) return nested
+                    }
+                }
+            }
+
+            // Alguns servidores expõem um mapa { "nome-do-modelo": {...} }.
+            val names = value.keys().asSequence().toList()
+                .filter { it.isNotBlank() && it !in setOf("object", "success", "status") }
+            if (names.isNotEmpty() && names.all { value.opt(it) is JSONObject }) return names
+
+            // Algumas APIs colocam a lista dentro de result/payload.
+            for (key in listOf("result", "payload")) {
+                val nested = collectModels(value.opt(key), depth + 1)
+                if (nested.isNotEmpty()) return nested
+            }
+        }
+        return emptyList()
+    }
+
+    /**
+     * Busca o catálogo completo do servidor. Não existe limite de quatro modelos.
+     * Tenta formatos/rotas comuns, mantendo a ordem devolvida pelo servidor.
+     */
     fun models(): List<String> {
-        val a = call("/models", null).getJSONArray("modelos")
-        return (0 until a.length()).map { a.getString(it) }
+        val errors = mutableListOf<String>()
+        val endpoints = listOf("/models", "/v1/models", "/api/tags")
+
+        for (endpoint in endpoints) {
+            try {
+                val raw = requestRaw(endpoint, null)
+                val parsed = JSONTokener(raw).nextValue()
+                val discovered = collectModels(parsed)
+                    .map { it.trim() }
+                    .filter { it.isNotEmpty() && it != "null" }
+                    .distinct()
+                if (discovered.isNotEmpty()) return discovered
+                errors += "$endpoint: nenhum modelo reconhecido no JSON retornado"
+            } catch (error: Exception) {
+                errors += "$endpoint: ${error.message ?: error.javaClass.simpleName}"
+                // Só tenta outro formato quando a rota não existe ou a resposta não pôde ser interpretada.
+                if (error is ApiHttpException && error.status !in setOf(404, 405)) {
+                    throw IllegalStateException(errors.last(), error)
+                }
+            }
+        }
+
+        throw IllegalStateException(
+            "Não consegui descobrir os modelos instalados. O servidor precisa expor uma lista em /models, /v1/models ou /api/tags. " +
+                errors.joinToString(" | ")
+        )
     }
 
+    private fun extractAnswer(response: JSONObject): String {
+        response.optString("erro", "").takeIf { it.isNotBlank() }?.let {
+            throw IllegalStateException(it)
+        }
+
+        response.optString("resposta", "").trim().takeIf { it.isNotEmpty() }?.let { return it }
+        response.optString("response", "").trim().takeIf { it.isNotEmpty() }?.let { return it }
+        response.optString("output_text", "").trim().takeIf { it.isNotEmpty() }?.let { return it }
+        response.optString("output", "").trim().takeIf { it.isNotEmpty() }?.let { return it }
+
+        response.optJSONObject("message")?.optString("content", "")?.trim()
+            ?.takeIf { it.isNotEmpty() }?.let { return it }
+
+        val firstChoice = response.optJSONArray("choices")?.optJSONObject(0)
+        firstChoice?.optJSONObject("message")?.optString("content", "")?.trim()
+            ?.takeIf { it.isNotEmpty() }?.let { return it }
+        firstChoice?.optString("text", "")?.trim()
+            ?.takeIf { it.isNotEmpty() }?.let { return it }
+
+        throw IllegalStateException("O servidor respondeu, mas não encontrei o texto da resposta em um formato conhecido.")
+    }
+
+    /** Envia ao endpoint Quad, OpenAI-compatible ou Ollama, sem depender da família do modelo. */
     fun chat(model: String, msgs: List<Pair<String, String>>, max: Int): String {
-        val arr = JSONArray()
-        msgs.forEach { arr.put(JSONObject().put("role", it.first).put("content", it.second)) }
-        val r = call("/chat", JSONObject().put("model", model).put("messages", arr).put("max_tokens", max))
-        if (r.has("erro")) throw Exception(r.getString("erro"))
-        return r.getString("resposta").trim()
+        val messages = JSONArray()
+        msgs.forEach { (role, content) ->
+            messages.put(JSONObject().put("role", role).put("content", content))
+        }
+
+        val standardBody = JSONObject()
+            .put("model", model)
+            .put("messages", messages)
+            .put("max_tokens", max)
+
+        try {
+            return extractAnswer(requestObject("/chat", standardBody))
+        } catch (error: ApiHttpException) {
+            if (error.status !in setOf(404, 405)) throw error
+        }
+
+        try {
+            return extractAnswer(requestObject("/v1/chat/completions", standardBody))
+        } catch (error: ApiHttpException) {
+            if (error.status !in setOf(404, 405)) throw error
+        }
+
+        val ollamaBody = JSONObject()
+            .put("model", model)
+            .put("messages", messages)
+            .put("stream", false)
+            .put("options", JSONObject().put("num_predict", max))
+        return extractAnswer(requestObject("/api/chat", ollamaBody))
     }
 }
 === arquivo: app/src/main/java/com/quad/ia/VM.kt ===
@@ -170,12 +344,63 @@ import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.setValue
 import androidx.lifecycle.AndroidViewModel
 import androidx.lifecycle.viewModelScope
+import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.NonCancellable
+import kotlinx.coroutines.async
+import kotlinx.coroutines.awaitAll
 import kotlinx.coroutines.launch
+import kotlinx.coroutines.supervisorScope
+import kotlinx.coroutines.withContext
 import java.util.UUID
 
-const val SYS = "Responda em português. Use markdown: # títulos, **negrito**, listas com -. " +
-    "Código sempre em blocos ```linguagem. Para entregar um arquivo para download use um bloco ```arquivo:nome.ext com o conteúdo."
+/** Regras para uma resposta individual de cada modelo. */
+private const val WORKER_SYS = """
+Você faz parte de uma equipe de modelos de IA do Quad. Sua tarefa é analisar a solicitação de forma independente e entregar um parecer curto para outro modelo, que escreverá a resposta final.
+Responda sempre em português brasileiro, salvo quando o usuário pedir outro idioma.
+Não revele uma cadeia de pensamento privada ou um raciocínio passo a passo. Faça a análise internamente e mostre somente conclusões úteis.
+Use este formato:
+PROPOSTA: a melhor abordagem ou resposta que você recomenda.
+PONTOS CONFIÁVEIS: o que está bem sustentado pelo pedido ou por conhecimento confiável.
+DÚVIDAS: o que falta confirmar, o que é incerto ou onde pode haver mais de uma interpretação.
+RISCO DE ERRO: alguma premissa incorreta, contradição ou detalhe que não deve ser inventado.
+
+Regras importantes:
+- Não invente fatos, APIs, funções, bibliotecas, links, fontes, resultados de testes ou capacidades.
+- Diferencie fatos, hipóteses e sugestões. Quando não souber, diga claramente.
+- Use os arquivos e o contexto fornecidos pelo usuário como fonte principal quando a pergunta depender deles.
+- Em programação, respeite a linguagem, as versões e a arquitetura informadas. Não afirme que executou ou testou algo que não executou.
+- Seja objetivo. Não tente escrever a resposta final completa; entregue um parecer conciso para o sintetizador.
+""".trimIndent()
+
+/** Instruções do único modelo autorizado a formular a resposta exibida. */
+private const val SYNTH_SYS = """
+Você é o modelo sintetizador do Quad. Os pareceres recebidos são sugestões independentes, não são fontes confiáveis por si só.
+Sua missão é produzir UMA resposta final clara, útil e em português brasileiro (salvo pedido de outro idioma).
+
+Como trabalhar:
+- Compare os pareceres e a solicitação original. Não escolha uma resposta apenas porque foi repetida por vários modelos.
+- Priorize informações sustentadas pelo contexto, pelos arquivos fornecidos e por conhecimento confiável.
+- Quando os modelos discordarem, resolva a divergência apenas se houver base suficiente. Caso contrário, informe a incerteza.
+- Não transforme uma suposição em fato. Não invente fontes, citações, links, versões, APIs, comandos ou resultados.
+- Não diga que pesquisou na internet, abriu arquivos, executou código ou verificou algo se isso não aconteceu.
+- Se faltarem dados essenciais, explique exatamente o que não pode ser concluído. Se possível, dê a melhor resposta parcial sem inventar.
+- Em programação, preserve a arquitetura e as versões do projeto. Entregue código coerente e completo para o escopo pedido; sinalize o que depende de arquivos ou backend ausentes.
+- Não exponha raciocínio privado passo a passo. Mostre somente a conclusão e, quando útil, uma justificativa breve e verificável.
+- Evite repetir os pareceres. Escreva diretamente para o usuário como se fosse a única IA respondendo.
+
+Formato: Markdown legível, resposta direta, sem mencionar votação ou conversa interna entre modelos.
+""".trimIndent()
+
+private const val DRAFT_MAX_TOKENS = 180
+private const val FINAL_MAX_TOKENS = 850
+
+const val SYS = "Responda em português brasileiro, salvo quando o usuário pedir outro idioma. " +
+    "Seja preciso e honesto: não invente fatos, APIs, links, fontes, versões ou resultados. " +
+    "Diferencie fatos de hipóteses e admita quando não souber. Use o contexto e os arquivos fornecidos. " +
+    "Em código, respeite a arquitetura e as versões informadas e não diga que testou algo sem ter testado. " +
+    "Use Markdown: # títulos, **negrito**, listas com -. Código em blocos ```linguagem. " +
+    "Para entregar um arquivo para download use ```arquivo:nome.ext com o conteúdo."
 
 class VM(app: Application) : AndroidViewModel(app) {
     var chats by mutableStateOf(Store.load(app.filesDir))
@@ -192,6 +417,7 @@ class VM(app: Application) : AndroidViewModel(app) {
 
     fun newChat() { cur = null }
     fun open(id: String) { cur = id }
+
     fun delete(id: String) {
         chats = chats.filter { it.id != id }
         if (cur == id) cur = null
@@ -200,55 +426,167 @@ class VM(app: Application) : AndroidViewModel(app) {
 
     fun send(text: String, atts: List<Att>) {
         if (busy || (text.isBlank() && atts.isEmpty())) return
-        val id = cur ?: UUID.randomUUID().toString().also { nid ->
-            chats = listOf(Chat(nid, text.trim().take(40).ifBlank { "Nova conversa" }, emptyList())) + chats
-            cur = nid
+
+        val id = cur ?: UUID.randomUUID().toString().also { newId ->
+            chats = listOf(Chat(newId, text.trim().take(40).ifBlank { "Nova conversa" }, emptyList())) + chats
+            cur = newId
         }
+
         val prompt = buildString {
             append(text)
-            atts.forEach { a ->
-                if (a.text != null) append("\n\n[arquivo ${a.name}]\n${a.text.take(2000)}")
-                else append("\n\n[imagem anexada: ${a.name}]")
+            atts.forEach { attachment ->
+                if (attachment.text != null) {
+                    append("\n\n[arquivo ${attachment.name}]\n")
+                    append(attachment.text.take(2000))
+                } else {
+                    append("\n\n[imagem anexada: ${attachment.name}]")
+                }
             }
         }
-        val history = chats.first { it.id == id }.msgs
-        upd(id) { it.copy(msgs = it.msgs + Msg("user", text, attach = atts.map { a -> a.name }) + Msg("assistant", "", busy = true)) }
+
+        // Captura o histórico antes de adicionar o espaço reservado da resposta.
+        val history = chats.firstOrNull { it.id == id }?.msgs.orEmpty()
+        val contextMessages = history.takeLast(6).map { message ->
+            message.role to message.text.take(700)
+        }
+
+        upd(id) {
+            it.copy(
+                msgs = it.msgs +
+                    Msg("user", text, attach = atts.map { attachment -> attachment.name }) +
+                    Msg("assistant", "", busy = true)
+            )
+        }
         busy = true
-        fun setBot(f: (Msg) -> Msg) = upd(id) { c -> c.copy(msgs = c.msgs.dropLast(1) + f(c.msgs.last())) }
-        viewModelScope.launch(Dispatchers.IO) {
-            val t0 = System.currentTimeMillis()
+
+        // Todas as atualizações da interface acontecem na thread principal.
+        fun updateAssistant(transform: (Msg) -> Msg) {
+            upd(id) { chat ->
+                val last = chat.msgs.lastOrNull()
+                if (last == null || last.role != "assistant") chat
+                else chat.copy(msgs = chat.msgs.dropLast(1) + transform(last))
+            }
+        }
+
+        viewModelScope.launch {
+            val startedAt = System.currentTimeMillis()
             val drafts = mutableListOf<Think>()
+
             try {
-                val ms = Api.models().take(4)
-                if (ms.isEmpty()) throw Exception("nenhum modelo no servidor")
-                val ctx = history.takeLast(4).map { it.role to it.text.take(500) }
-                val base = listOf("system" to SYS) + ctx + ("user" to prompt)
-                val final: String
-                if (ms.size > 1) {
-                    for (m in ms) {
-                        setBot { it.copy(think = drafts + Think(m, "…")) }
-                        val r = try { Api.chat(m, base, 300) } catch (e: Exception) { "(falhou: ${e.message})" }
-                        drafts += Think(m, r)
-                        setBot { it.copy(think = drafts.toList()) }
+                // A rede e a inferência ficam fora da thread principal.
+                val models = withContext(Dispatchers.IO) { Api.models() }
+                if (models.isEmpty()) throw IllegalStateException("Nenhum modelo foi retornado pelo servidor.")
+
+                val normalMessages = listOf("system" to SYS) + contextMessages + ("user" to prompt)
+                val finalAnswer: String
+
+                if (models.size == 1) {
+                    // Um único modelo: não há necessidade de uma etapa de síntese.
+                    finalAnswer = withContext(Dispatchers.IO) {
+                        Api.chat(models.first(), normalMessages, FINAL_MAX_TOKENS)
                     }
-                    val ok = drafts.filter { !it.text.startsWith("(falhou") }
-                    val synth = listOf(
-                        "system" to SYS,
-                        "user" to "Pergunta: ${prompt.take(700)}\n\nRascunhos de outras IAs:\n" +
-                            ok.joinToString("\n") { "- ${it.model}: ${it.text.take(450)}" } +
-                            "\n\nEscreva a melhor resposta final combinando os rascunhos."
-                    )
-                    final = Api.chat(ms[0], synth, 450)
                 } else {
-                    final = Api.chat(ms[0], base, 450)
+                    val workerMessages = listOf("system" to WORKER_SYS) +
+                        contextMessages + ("user" to prompt)
+
+                    // Dispara todos os modelos juntos. Cada chamada bloqueante usa Dispatchers.IO.
+                    // supervisorScope permite que uma falha individual não cancele os outros modelos.
+                    val results = supervisorScope {
+                        models.map { model ->
+                            async {
+                                val answer = try {
+                                    withContext(Dispatchers.IO) {
+                                        Api.chat(model, workerMessages, DRAFT_MAX_TOKENS)
+                                    }
+                                } catch (cancelled: CancellationException) {
+                                    throw cancelled
+                                } catch (error: Exception) {
+                                    "(falhou: ${error.message ?: error.javaClass.simpleName})"
+                                }
+
+                                val item = Think(model, answer)
+                                drafts += item
+                                // A lista aparece conforme cada modelo termina, sem esperar pelos demais.
+                                updateAssistant { it.copy(think = drafts.toList()) }
+                                item
+                            }
+                        }.awaitAll()
+                    }
+
+                    val successful = results.filterNot {
+                        it.text.startsWith("(falhou:") || it.text.isBlank()
+                    }
+                    if (successful.isEmpty()) {
+                        val details = results.joinToString("; ") { "${it.model}: ${it.text}" }
+                        throw IllegalStateException("Todos os modelos falharam. $details")
+                    }
+
+                    // Todos os modelos anunciados pelo servidor já participaram da rodada paralela.
+                    // Para sintetizar, tentamos os modelos que responderam, na ordem do servidor.
+                    // Assim, se o primeiro falhar, outro modelo disponível pode finalizar.
+                    val synthesisPrompt = buildString {
+                        appendLine("SOLICITAÇÃO ORIGINAL DO USUÁRIO:")
+                        appendLine(prompt.take(8000))
+                        appendLine()
+                        appendLine("PARECERES DOS MODELOS (sugestões, não fatos garantidos):")
+                        successful.forEach { draft ->
+                            appendLine("\n--- ${draft.model} ---")
+                            appendLine(draft.text.take(1000))
+                        }
+                        appendLine()
+                        appendLine("Compare os pareceres, resolva apenas o que puder ser sustentado e formule a única resposta final.")
+                    }
+                    val synthesisMessages = listOf("system" to SYNTH_SYS) +
+                        contextMessages + ("user" to synthesisPrompt)
+
+                    var synthesized: String? = null
+                    var synthesisFailure: Exception? = null
+                    for (candidate in successful) {
+                        try {
+                            synthesized = withContext(Dispatchers.IO) {
+                                Api.chat(candidate.model, synthesisMessages, FINAL_MAX_TOKENS)
+                            }
+                            if (!synthesized.isNullOrBlank()) break
+                        } catch (error: CancellationException) {
+                            throw error
+                        } catch (error: Exception) {
+                            synthesisFailure = error
+                        }
+                    }
+
+                    finalAnswer = synthesized?.takeIf { it.isNotBlank() }
+                        ?: successful.first().text +
+                            "\n\n_Não foi possível executar a etapa de síntese: ${synthesisFailure?.message ?: "resposta vazia"}. Exibindo o parecer de ${successful.first().model}._"
                 }
-                val secs = ((System.currentTimeMillis() - t0) / 1000).toInt()
-                setBot { it.copy(text = final, think = drafts.toList(), secs = secs, busy = false) }
-            } catch (e: Exception) {
-                setBot { it.copy(text = "Erro: ${e.message}\n\nVerifique se o servidor está rodando (python ~/servidor.py).", think = drafts.toList(), busy = false) }
+
+                val elapsedSeconds = ((System.currentTimeMillis() - startedAt) / 1000).toInt()
+                updateAssistant {
+                    it.copy(
+                        text = finalAnswer,
+                        think = drafts.toList(),
+                        secs = elapsedSeconds,
+                        busy = false
+                    )
+                }
+            } catch (cancelled: CancellationException) {
+                updateAssistant { it.copy(text = "Geração cancelada.", think = drafts.toList(), busy = false) }
+                throw cancelled
+            } catch (error: Exception) {
+                updateAssistant {
+                    it.copy(
+                        text = "Erro: ${error.message ?: error.javaClass.simpleName}\n\nVerifique se o servidor está rodando e se os endpoints /models e /chat estão acessíveis.",
+                        think = drafts.toList(),
+                        secs = ((System.currentTimeMillis() - startedAt) / 1000).toInt(),
+                        busy = false
+                    )
+                }
             } finally {
                 busy = false
-                persist()
+                // Persiste sem bloquear a interface.
+                val snapshot = chats
+                withContext(NonCancellable + Dispatchers.IO) {
+                    Store.save(getApplication<Application>().filesDir, snapshot)
+                }
             }
         }
     }
@@ -919,3 +1257,30 @@ fun Welcome() {
         Appear(delayMs = 200) { Text(msg, color = Color.Gray, textAlign = TextAlign.Center) }
     }
 }
+
+=== observações de integração dinâmica de modelos ===
+
+ATUALIZAÇÃO INCLUÍDA:
+- VM.kt agora solicita a lista completa de modelos anunciados pelo servidor, sem o limite anterior de quatro modelos.
+- Todos os modelos encontrados são chamados em paralelo para produzir pareceres independentes.
+- O aplicativo continua a síntese com um dos modelos que respondeu. Se o sintetizador escolhido falhar, tenta outro modelo disponível.
+- Data.kt tenta descobrir os modelos por GET /models, GET /v1/models ou GET /api/tags.
+- A leitura das respostas aceita formatos comuns do Quad, OpenAI-compatible e Ollama.
+- Falhas individuais são registradas e não impedem os demais modelos de responderem.
+
+REQUISITO DO SERVIDOR:
+O aplicativo só consegue usar modelos que o servidor anunciar no catálogo. O servidor Python/runtime precisa retornar TODOS os modelos instalados e suportados em um desses endpoints, por exemplo:
+
+GET /models
+{"modelos": ["modelo-a", "modelo-b", "modelo-c"]}
+
+Também precisa aceitar cada identificador enviado no campo "model" do endpoint de chat e encaminhá-lo ao runtime correto. Se um modelo estiver instalado, mas não aparecer no catálogo do backend, o aplicativo não tem como descobri-lo sozinho. O arquivo servidor.py não estava presente no projeto recebido, então esta atualização não altera o backend.
+
+IMPORTANTE SOBRE DESEMPENHO:
+O app dispara todas as requisições em paralelo, mas o servidor pode enfileirar as inferências ou limitar quantos modelos cabem na RAM/VRAM. Usar todos os modelos simultaneamente pode aumentar bastante o consumo de memória e o tempo total quando houver contenção de recursos.
+
+ARQUIVOS ATUALIZADOS NESTE TXT:
+- app/src/main/java/com/quad/ia/Data.kt
+- app/src/main/java/com/quad/ia/VM.kt
+
+Os demais arquivos foram preservados do projeto original enviado.
